@@ -1,0 +1,186 @@
+# Dashboard for a Chandler Systems softener. Create a dashboard, open
+# Edit > three dots > Raw configuration editor, and paste this in.
+# Entity IDs assume the device was renamed to "Water Softener".
+# Remove the "Alert sent" tile if you do not use the example package.
+title: Water Softener
+views:
+- type: sections
+  title: Softener
+  path: '0'
+  max_columns: 3
+  sections:
+  - type: grid
+    cards:
+    - type: heading
+      heading: Connection
+      icon: mdi:bluetooth
+    - type: tile
+      entity: switch.water_softener_bluetooth_connection
+      name: HA Bluetooth connection
+      features:
+      - type: toggle
+      grid_options:
+        columns: 12
+    - type: markdown
+      content: '**Using the Legacy View app?** Turn the HA connection **off** first, and back **on** once
+        the app is fully closed. If both are connected, the softener hangs until it is power cycled. After
+        30 min off, your phone gets a reminder with a *Reconnect HA* button.'
+    - type: tile
+      entity: binary_sensor.water_softener_responding
+      name: Responding
+      icon: mdi:lan-connect
+    - type: tile
+      entity: sensor.water_softener_connection_status
+      name: Status
+      icon: mdi:bluetooth-connect
+    - type: tile
+      entity: sensor.water_softener_last_data_received
+      name: Last data
+    - type: tile
+      entity: input_boolean.water_softener_alerted
+      name: Alert sent
+  - type: grid
+    cards:
+    - type: heading
+      heading: Water
+      icon: mdi:water
+    - type: tile
+      entity: sensor.water_softener_water_used_today
+      name: Used today
+      icon: mdi:water
+    - type: tile
+      entity: sensor.water_softener_average_water_used
+      name: Daily average
+      icon: mdi:water-outline
+    - type: tile
+      entity: sensor.water_softener_present_flow
+      name: Flow now
+      icon: mdi:water-pump
+    - type: tile
+      entity: sensor.water_softener_peak_flow_daily
+      name: Peak flow today
+      icon: mdi:speedometer
+    - type: statistics-graph
+      title: Daily water use (30 days)
+      entities:
+      - entity: sensor.water_softener_total_gallons_all_time
+        name: Gallons
+      stat_types:
+      - change
+      period: day
+      days_to_show: 30
+      chart_type: bar
+      grid_options:
+        columns: 12
+  - type: grid
+    cards:
+    - type: heading
+      heading: Regeneration
+      icon: mdi:autorenew
+    - type: tile
+      entity: sensor.water_softener_total_gallons_remaining
+      name: Gallons until regen
+      icon: mdi:water-sync
+    - type: tile
+      entity: sensor.water_softener_days_until_regeneration
+      name: Days until regen
+      icon: mdi:calendar-clock
+    - type: tile
+      entity: sensor.water_softener_days_since_regeneration
+      name: Days since regen
+      icon: mdi:calendar-check
+    - type: tile
+      entity: sensor.water_softener_gallons_since_regeneration
+      name: Gallons since regen
+      icon: mdi:water-plus
+    - type: tile
+      entity: binary_sensor.water_softener_regeneration_active
+      name: Regenerating
+      icon: mdi:autorenew
+    - type: tile
+      entity: sensor.water_softener_regeneration_state
+      name: Regen state
+      icon: mdi:autorenew
+    - type: tile
+      entity: sensor.water_softener_regeneration_time_remaining
+      name: Regen time left
+      icon: mdi:timer-sand
+    - type: tile
+      entity: sensor.water_softener_valve_error
+      name: Valve error
+      icon: mdi:alert-circle-outline
+  - type: grid
+    cards:
+    - type: heading
+      heading: Salt & battery
+      icon: mdi:shaker-outline
+    - type: tile
+      entity: sensor.water_softener_brine_remaining_salt
+      name: Salt remaining
+      icon: mdi:shaker
+    - type: tile
+      entity: sensor.water_softener_brine_tank_salt_capacity
+      name: Salt capacity
+      icon: mdi:shaker-outline
+    - type: tile
+      entity: sensor.water_softener_battery_level
+      name: Backup battery
+    - type: tile
+      entity: sensor.water_softener_water_hardness
+      name: Hardness setting
+      icon: mdi:diamond-stone
+  - type: grid
+    cards:
+    - type: heading
+      heading: History
+      icon: mdi:chart-timeline-variant
+    - type: history-graph
+      title: Connection (48 h)
+      hours_to_show: 48
+      entities:
+      - entity: switch.water_softener_bluetooth_connection
+        name: HA connection
+      - entity: binary_sensor.water_softener_responding
+        name: Responding
+      - entity: sensor.water_softener_connection_status
+        name: Status
+      grid_options:
+        columns: 12
+    - type: history-graph
+      title: Water used today (7 days)
+      hours_to_show: 168
+      entities:
+      - entity: sensor.water_softener_water_used_today
+        name: Used today
+      grid_options:
+        columns: 12
+  - type: grid
+    cards:
+    - type: heading
+      heading: Device
+      icon: mdi:information-outline
+    - type: entities
+      state_color: true
+      entities:
+      - sensor.water_softener_days_in_operation
+      - sensor.water_softener_regeneration_counter_all_time
+      - sensor.water_softener_total_gallons_all_time
+      - sensor.water_softener_regeneration_time
+      - sensor.water_softener_reserve_capacity
+      - sensor.water_softener_day_override
+      - type: attribute
+        entity: sensor.water_softener_connection_status
+        attribute: consecutive_failures
+        name: Consecutive failures
+      - type: attribute
+        entity: sensor.water_softener_connection_status
+        attribute: last_error
+        name: Last error
+      - type: attribute
+        entity: sensor.water_softener_connection_status
+        attribute: last_success
+        name: Last session start
+      - type: attribute
+        entity: sensor.water_softener_connection_status
+        attribute: advertising
+        name: Advertising

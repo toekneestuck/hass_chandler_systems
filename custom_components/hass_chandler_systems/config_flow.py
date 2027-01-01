@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
-from typing import TYPE_CHECKING, Any
+from collections.abc import Mapping
+from typing import Any
 
 import voluptuous as vol
 
@@ -12,23 +12,17 @@ from homeassistant.components.bluetooth import (
     BluetoothServiceInfoBleak,
     async_ble_device_from_address,
 )
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_ADDRESS
 from homeassistant.data_entry_flow import FlowError
 from homeassistant.helpers.device_registry import DeviceInfo
 
-if TYPE_CHECKING:
-    from bleak.backends.device import BLEDevice
-
-from .api import (
-    ChandlerSystemsAPI,
-    ChandlerSystemsAuthenticationError,
-    ChandlerSystemsConnectionError,
-)
+from .api import ChandlerSystemsAuthenticationError
 from .const import CONF_AUTH_KEY, DOMAIN, MANUFACTURER_ID, SIGNATURE_SERVICE_UUID
-from .device_info import format_device_info
 
 _LOGGER = logging.getLogger(__name__)
+
+STEP_KEY_DATA_SCHEMA = vol.Schema({vol.Required(CONF_AUTH_KEY): str})
 
 STEP_USER_DATA_SCHEMA = vol.Schema(
     {
@@ -48,7 +42,6 @@ class ChandlerSystemsConfigFlow(ConfigFlow, domain=DOMAIN):
         self._discovery_info: BluetoothServiceInfoBleak | None = None
         self._device_info: DeviceInfo | None = None
         self._user_input: dict[str, Any] | None = None
-        self._identify_task: asyncio.Task[None] | None = None
         super().__init__()
 
     async def async_step_bluetooth(
@@ -71,35 +64,14 @@ class ChandlerSystemsConfigFlow(ConfigFlow, domain=DOMAIN):
                 "address": discovery_info.address,
             }
 
-            return await self.async_step_identify_device()
+            # Do not connect here. Discovery runs unattended (on every HA
+            # start and whenever the device is seen), and an unattended
+            # connect — identify, then drop the link — has left the controller
+            # hung until it was power cycled. The first connection is the
+            # coordinator's authenticated session, after the user submits.
+            return await self.async_step_bluetooth_confirm()
 
         return self.async_abort(reason="not_supported")
-
-    async def async_step_identify_device(
-        self, _user_input: dict[str, Any] | None = None
-    ) -> ConfigFlowResult:
-        """Identify the device by connecting over BLE."""
-        if not self._identify_task:
-            self._identify_task = self.hass.async_create_task(
-                self._async_identify_device()
-            )
-
-        if not self._identify_task.done():
-            return self.async_show_progress(
-                step_id="identify_device",
-                progress_action="identify_device",
-                progress_task=self._identify_task,
-            )
-
-        try:
-            await self._identify_task
-        except Exception:  # noqa: BLE001
-            _LOGGER.debug("Identify device task failed", exc_info=True)
-        finally:
-            self._identify_task = None
-
-        next_step_id = "bluetooth_confirm" if self._discovery_info else "create_entry"
-        return self.async_show_progress_done(next_step_id=next_step_id)
 
     async def async_step_bluetooth_confirm(
         self, user_input: dict[str, Any] | None = None
@@ -162,35 +134,31 @@ class ChandlerSystemsConfigFlow(ConfigFlow, domain=DOMAIN):
         return self.async_create_entry(title=title, data=data)
 
     async def validate_input(self, data: dict[str, Any]) -> dict[str, str]:
-        """Validate the user input.
+        """Validate the user input without connecting to the device.
 
-        Data has the keys from STEP_USER_DATA_SCHEMA with values provided by the user.
-        The actual BLE connection is managed by the coordinator after setup; this step
-        just ensures the address and auth key are present.
+        Each extra connection risks hanging the controller, so the key is only
+        checked for format here; the coordinator's first session authenticates
+        and surfaces a rejected key.
         """
         address: str = data[CONF_ADDRESS]
-        if not data.get(CONF_AUTH_KEY) or data[CONF_AUTH_KEY] == "":
+        auth_key: str = (data.get(CONF_AUTH_KEY) or "").strip()
+        if not auth_key:
             raise FlowError(translation_key="invalid_key_format")
-
-        ble_device: BLEDevice | None = None
+        try:
+            token = bytes.fromhex(auth_key.replace("-", ""))
+        except ValueError as err:
+            raise ChandlerSystemsAuthenticationError(
+                translation_key="invalid_key_format"
+            ) from err
+        if len(token) != 16:
+            raise ChandlerSystemsAuthenticationError(
+                translation_key="invalid_key_format"
+            )
 
         if self._discovery_info:
             address = self._discovery_info.address
-            ble_device = self._discovery_info.device
-        else:
-            ble_device = async_ble_device_from_address(self.hass, address)
-
-        if ble_device is None:
+        elif async_ble_device_from_address(self.hass, address) is None:
             raise FlowError("No BLE device found for the provided address")
-
-        try:
-            api = ChandlerSystemsAPI(self.hass, address)
-            if await api.connect(ble_device):
-                await api.authenticate(data[CONF_AUTH_KEY])
-        except ChandlerSystemsConnectionError as err:
-            raise FlowError(f"Connection to device failed: {err}") from err
-        finally:
-            await api.disconnect()
 
         return {"title": f"Chandler Systems ({address})"}
 
@@ -207,44 +175,6 @@ class ChandlerSystemsConfigFlow(ConfigFlow, domain=DOMAIN):
             else f"Chandler Systems ({address})"
         )
         return self.async_create_entry(title=title, data=self._user_input)
-
-    async def _async_identify_device(self) -> None:
-        """Connect via BLE and retrieve device metadata.
-
-        Stores the result in self._device_info. If the connection fails
-        or the device is not reachable, self._device_info remains None
-        and the next step will use fallback information.
-        """
-        ble_device: BLEDevice | None = None
-
-        if self._discovery_info:
-            address = self._discovery_info.address
-            ble_device = self._discovery_info.device
-        elif self._user_input:
-            address = self._user_input[CONF_ADDRESS]
-            ble_device = async_ble_device_from_address(self.hass, address)
-        else:
-            return
-
-        if ble_device is None:
-            _LOGGER.debug(
-                "No BLE device found for %s, skipping identification", address
-            )
-            return
-
-        try:
-            api = ChandlerSystemsAPI(self.hass, address)
-            await api.connect(ble_device)
-            try:
-                initial_data = await api.identify()
-                self._device_info = format_device_info(initial_data)
-            finally:
-                await api.disconnect()
-        except ChandlerSystemsConnectionError as err:
-            _LOGGER.warning(
-                "Could not connect for identification: %s",
-                err,
-            )
 
     async def async_step_user(
         self, user_input: dict[str, Any] | None = None
@@ -265,10 +195,63 @@ class ChandlerSystemsConfigFlow(ConfigFlow, domain=DOMAIN):
                 self._abort_if_unique_id_configured()
 
                 self._user_input = user_input
-                return await self.async_step_identify_device()
+                return await self.async_step_create_entry()
 
         return self.async_show_form(
             step_id="user",
             data_schema=STEP_USER_DATA_SCHEMA,
             errors=errors,
+        )
+
+    async def async_step_reauth(
+        self, entry_data: Mapping[str, Any]
+    ) -> ConfigFlowResult:
+        """Start reauth: the device rejected the stored API key."""
+        return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_confirm(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Ask for the new API key and reload the entry with it."""
+        return await self._async_step_new_key(
+            "reauth_confirm", self._get_reauth_entry(), user_input
+        )
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Let the user replace the API key (e.g. after re-enabling the API in the app)."""
+        return await self._async_step_new_key(
+            "reconfigure", self._get_reconfigure_entry(), user_input
+        )
+
+    async def _async_step_new_key(
+        self,
+        step_id: str,
+        entry: ConfigEntry,
+        user_input: dict[str, Any] | None,
+    ) -> ConfigFlowResult:
+        """Show the key form; on submit store the key and reload the entry.
+
+        Like setup, this does not connect: the reloaded coordinator's first
+        session authenticates with the new key.
+        """
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            data = {**entry.data, CONF_AUTH_KEY: user_input[CONF_AUTH_KEY].strip()}
+            try:
+                await self.validate_input(data)
+            except ChandlerSystemsAuthenticationError as err:
+                errors["base"] = err.translation_key or "invalid_auth"
+            except FlowError as err:
+                errors["base"] = err.translation_key or "unknown"
+            else:
+                return self.async_update_reload_and_abort(
+                    entry, data_updates={CONF_AUTH_KEY: data[CONF_AUTH_KEY]}
+                )
+        return self.async_show_form(
+            step_id=step_id,
+            data_schema=STEP_KEY_DATA_SCHEMA,
+            errors=errors,
+            description_placeholders={"name": entry.title},
         )

@@ -53,16 +53,17 @@ def format_device_info(device_data: dict[str, Any]) -> DeviceInfo | None:
         )
         serial = f"{int(raw_serial_a):X}{int(raw_serial_b):X}"
 
+        # Keyword arguments: HA 2026.12 made DeviceInfo a keyword-only dataclass,
+        # and the old DeviceInfo({...}) form raised TypeError (caught below), so
+        # no device was ever registered.
         return DeviceInfo(
-            {
-                "identifiers": {(DOMAIN, serial)},
-                "serial_number": serial,
-                "manufacturer": "Chandler Systems",
-                "model": valve_type,
-                "name": valve_type,
-                "sw_version": firmware,
-                "hw_version": series,
-            }
+            identifiers={(DOMAIN, serial)},
+            serial_number=serial,
+            manufacturer="Chandler Systems",
+            model=valve_type,
+            name=valve_type,
+            sw_version=firmware,
+            hw_version=series,
         )
     except (ValueError, TypeError):
         return None

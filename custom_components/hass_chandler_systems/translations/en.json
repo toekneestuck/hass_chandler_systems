@@ -2,7 +2,9 @@
     "config": {
         "abort": {
             "already_configured": "Device is already configured",
-            "not_supported": "Device is not supported"
+            "not_supported": "Device is not supported",
+            "reauth_successful": "API key updated. HA reconnects to the softener with it.",
+            "reconfigure_successful": "API key updated. HA reconnects to the softener with it."
         },
         "error": {
             "bad_auth_key": "Please regenerate your API key until you no longer see '2D' in it (known bug in firmware)",
@@ -38,6 +40,26 @@
                 },
                 "description": "Enter the API key for your Chandler Systems device.",
                 "title": "Authentication"
+            },
+            "reauth_confirm": {
+                "title": "New API key needed",
+                "description": "{name} rejected the stored API key. It changes whenever the API is re-enabled in the Legacy View app. Copy the current key from the app (Advanced Settings), then CLOSE the app fully before submitting: HA connects as soon as you submit, and two connections at once can hang the softener.",
+                "data": {
+                    "auth_key": "API key"
+                },
+                "data_description": {
+                    "auth_key": "UUID from the Legacy View app, with or without dashes. Regenerate it if it contains '2D'."
+                }
+            },
+            "reconfigure": {
+                "title": "Change API key",
+                "description": "Copy the current key from the app (Advanced Settings), then CLOSE the app fully before submitting: HA connects as soon as you submit, and two connections at once can hang the softener.",
+                "data": {
+                    "auth_key": "API key"
+                },
+                "data_description": {
+                    "auth_key": "UUID from the Legacy View app, with or without dashes. Regenerate it if it contains '2D'."
+                }
             }
         }
     },
@@ -63,6 +85,9 @@
             },
             "regen_soak_mode": {
                 "name": "Regeneration soak mode"
+            },
+            "responding": {
+                "name": "Responding"
             }
         },
         "sensor": {
@@ -225,6 +250,26 @@
             },
             "water_used_today": {
                 "name": "Water used today"
+            },
+            "connection_status": {
+                "name": "Connection status",
+                "state": {
+                    "disabled": "Disabled",
+                    "connecting": "Connecting",
+                    "connected": "Connected",
+                    "not_seen": "Not advertising",
+                    "failed": "Failed",
+                    "idle": "Idle",
+                    "auth_failed": "API key rejected"
+                }
+            },
+            "last_data_received": {
+                "name": "Last data received"
+            }
+        },
+        "switch": {
+            "polling": {
+                "name": "Bluetooth connection"
             }
         }
     },

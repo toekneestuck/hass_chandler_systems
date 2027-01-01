@@ -1,0 +1,227 @@
+# Example package: alerts for a Chandler Systems softener.
+#
+# Install: copy to /config/packages/water_softener.yaml and enable packages in
+# configuration.yaml (homeassistant: packages: !include_dir_named packages).
+# Replace notify.mobile_app_your_phone with your phone's notify action.
+# The entity IDs assume the device was renamed to "Water Softener" (see examples/README.md).
+#
+# What it does:
+#   alert      HA's Bluetooth connection switch is on and the softener has not
+#              answered for 5 min (~10 min of silence) -> phone + persistent notification.
+#              A rejected API key gets its own message (enter the new key via Reconfigure).
+#   back       responding again for 1 min after an alert -> phone, same tag
+#   reminder   the connection switch has been off for 30 min -> phone, with a
+#              "Reconnect HA" button (close the vendor app before pressing it)
+#   reconnect  that button -> switch on
+#   salt low   salt remaining at or below 10 lb -> phone, once per refill (re-armed
+#              above 20 lb). The value is the softener's own estimate: it counts down
+#              from what the vendor app was told at refill time.
+
+input_boolean:
+  water_softener_alerted:
+    name: Water softener alert sent
+    icon: mdi:water-off
+  water_softener_salt_low_alerted:
+    name: Water softener salt low alert sent
+    icon: mdi:shaker
+
+automation:
+  - id: water_softener_not_responding
+    alias: Water softener not responding
+    description: >
+      Phone alert when the softener has not answered for 5 min while HA's Bluetooth
+      connection is on, and a follow-up when it answers again.
+    mode: queued
+    triggers:
+      - trigger: state
+        id: down
+        entity_id: binary_sensor.water_softener_responding
+        to: "off"
+        for: {minutes: 5}
+      - trigger: state
+        id: up
+        entity_id: binary_sensor.water_softener_responding
+        to: "on"
+        for: {minutes: 1}
+    actions:
+      - choose:
+          - conditions:
+              - condition: trigger
+                id: down
+              - condition: state
+                entity_id: switch.water_softener_bluetooth_connection
+                state: "on"
+              - condition: state
+                entity_id: input_boolean.water_softener_alerted
+                state: "off"
+            sequence:
+              - action: input_boolean.turn_on
+                target:
+                  entity_id: input_boolean.water_softener_alerted
+              - variables:
+                  err: "{{ state_attr('sensor.water_softener_connection_status', 'last_error') }}"
+                  last: "{{ states('sensor.water_softener_last_data_received') }}"
+                  rejected: "{{ is_state('sensor.water_softener_connection_status', 'auth_failed') }}"
+                  title: >-
+                    {{ 'Water softener rejected the API key' if rejected else 'Water softener not responding' }}
+                  msg: >
+                    {% if rejected %}
+                    The softener rejected HA's API key, so HA has stopped connecting.
+                    The key changes when the API is re-enabled in the Legacy View app.
+                    Copy the new key from the app, close the app fully, then enter the key
+                    in Settings > Devices & services > Chandler Systems (Reconfigure).
+                    {% else %}
+                    No reply from the softener for 10 min
+                    (status {{ states('sensor.water_softener_connection_status') }}{{ ', ' ~ err if err }}).
+                    It is probably hung: power cycle it (unplug the power supply for
+                    10 s). Was the Legacy View app connected while HA was?
+                    Last data {{ as_timestamp(last) | timestamp_custom('%a %H:%M') if last not in ['unknown', 'unavailable'] else 'unknown' }}.
+                    {% endif %}
+              - action: notify.mobile_app_your_phone
+                data:
+                  title: "{{ title }}"
+                  message: "{{ msg }}"
+                  data:
+                    tag: water_softener_health
+                    channel: water_softener
+                    notification_icon: mdi:water-off
+                    clickAction: /dashboard-water-softener/0
+              - action: persistent_notification.create
+                data:
+                  notification_id: water_softener_health
+                  title: "{{ title }}"
+                  message: "{{ msg }}"
+          - conditions:
+              - condition: trigger
+                id: up
+              - condition: state
+                entity_id: input_boolean.water_softener_alerted
+                state: "on"
+            sequence:
+              - action: input_boolean.turn_off
+                target:
+                  entity_id: input_boolean.water_softener_alerted
+              - action: persistent_notification.dismiss
+                data:
+                  notification_id: water_softener_health
+              - action: notify.mobile_app_your_phone
+                data:
+                  title: Water softener is back
+                  message: The softener is answering HA again.
+                  data:
+                    tag: water_softener_health
+                    channel: water_softener
+                    notification_icon: mdi:water-check
+
+  - id: water_softener_reconnect_reminder
+    alias: Water softener reconnect reminder
+    description: >
+      Reminder when HA's Bluetooth connection to the softener has been off for 30 min
+      (it is turned off to use the Legacy View app), with a button to turn it back on.
+      Clears the reminder when the connection is turned back on.
+    mode: restart
+    triggers:
+      - trigger: state
+        id: off_long
+        entity_id: switch.water_softener_bluetooth_connection
+        to: "off"
+        for: {minutes: 30}
+      - trigger: state
+        id: back_on
+        entity_id: switch.water_softener_bluetooth_connection
+        to: "on"
+    actions:
+      - choose:
+          - conditions:
+              - condition: trigger
+                id: off_long
+            sequence:
+              - action: notify.mobile_app_your_phone
+                data:
+                  title: Water softener is not monitored
+                  message: >
+                    HA's Bluetooth connection to the softener has been off for 30 min.
+                    Close the Legacy View app first, then reconnect.
+                  data:
+                    tag: water_softener_reconnect
+                    channel: water_softener
+                    notification_icon: mdi:bluetooth-off
+                    actions:
+                      - action: WATER_SOFTENER_RECONNECT
+                        title: Reconnect HA
+          - conditions:
+              - condition: trigger
+                id: back_on
+            sequence:
+              - action: notify.mobile_app_your_phone
+                data:
+                  message: clear_notification
+                  data:
+                    tag: water_softener_reconnect
+
+  - id: water_softener_reconnect_action
+    alias: Water softener reconnect action
+    description: The "Reconnect HA" button on the reminder turns the connection back on.
+    mode: single
+    triggers:
+      - trigger: event
+        event_type: mobile_app_notification_action
+        event_data:
+          action: WATER_SOFTENER_RECONNECT
+    actions:
+      - action: switch.turn_on
+        target:
+          entity_id: switch.water_softener_bluetooth_connection
+
+  - id: water_softener_salt_low
+    alias: Water softener salt low
+    description: >
+      Phone alert when the softener's remaining salt is at or below 10 lb, once per
+      refill (re-armed when it goes above 20 lb).
+    mode: queued
+    triggers:
+      - trigger: numeric_state
+        id: low
+        entity_id: sensor.water_softener_brine_remaining_salt
+        below: 10.5
+      - trigger: numeric_state
+        id: refilled
+        entity_id: sensor.water_softener_brine_remaining_salt
+        above: 20
+    actions:
+      - choose:
+          - conditions:
+              - condition: trigger
+                id: low
+              - condition: state
+                entity_id: input_boolean.water_softener_salt_low_alerted
+                state: "off"
+            sequence:
+              - action: input_boolean.turn_on
+                target:
+                  entity_id: input_boolean.water_softener_salt_low_alerted
+              - action: notify.mobile_app_your_phone
+                data:
+                  title: Water softener salt low
+                  message: >
+                    Only {{ states('sensor.water_softener_brine_remaining_salt') }} lb of salt
+                    left (tank holds {{ states('sensor.water_softener_brine_tank_salt_capacity') }} lb).
+                    Refill the brine tank, then update the salt level in the Legacy View app
+                    (turn HA's Bluetooth connection off first).
+                  data:
+                    tag: water_softener_salt
+                    channel: water_softener
+                    notification_icon: mdi:shaker-outline
+                    clickAction: /dashboard-water-softener/0
+          - conditions:
+              - condition: trigger
+                id: refilled
+            sequence:
+              - action: input_boolean.turn_off
+                target:
+                  entity_id: input_boolean.water_softener_salt_low_alerted
+              - action: notify.mobile_app_your_phone
+                data:
+                  message: clear_notification
+                  data:
+                    tag: water_softener_salt

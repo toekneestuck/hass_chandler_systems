@@ -101,11 +101,38 @@ Across valve series 2–6 (D12, D15, CS125, CS150, CS121).
 | Auto Reserve Mode | Whether auto reserve capacity is enabled |
 | Display Off | Whether the device display is turned off |
 
+## Connection Control & Health
+
+The controller's Bluetooth firmware can stop responding until it is power cycled.
+Chandler's guide says so too. This integration is built to avoid triggering that and to notice when it happens:
+
+- **One continuous session.** Like the vendor app, it stays connected and answers the device's keep-alives.
+  It reconnects hourly, or when the device drops the link, rather than connecting every minute.
+- **Discovery and setup never connect.** The first connection is the authenticated session after you submit the key.
+  An unattended connect that dropped the link before authenticating hung a device during testing.
+- **Bluetooth connection switch** (configuration). Turn it off before using the Legacy View app: the device should
+  never have two clients. Off drops HA's session at once, and the setting survives restarts.
+- **Responding** (binary sensor). On if the device answered within an authenticated session in the last 5 minutes.
+  Off while the switch is on means the device stopped responding.
+- **Connection status** (connected, connecting, idle, failed, auth_failed, not_seen, disabled), with
+  `consecutive_failures` and `last_error` attributes, plus a **Last data received** timestamp.
+- **Rejected API key.** The key changes whenever the API is re-enabled in the app. HA then stops connecting (no retry
+  loop), shows "API key rejected" and asks for the new key. You can also change it any time with **Reconfigure**.
+- If the device does not answer during startup, the entry still loads from the device information cached from
+  the last session.
+
+### Example alerts and dashboard
+
+[`examples/`](examples/) has a package with phone alerts (not responding, rejected key, connection left off,
+salt low) and a ready-made dashboard.
+
 ## Troubleshooting
 
 - **Device not discovered**: Ensure your Bluetooth adapter is working and the device is powered on and within range. ESPHome Bluetooth proxies can extend range.
 - **Authentication failed**: Verify your API key is correct. It should be a UUID (32 hex characters, with or without dashes).
-- **Frequent disconnections**: The integration connects on a polling interval, exchanges data, then disconnects. This is normal behavior — it will reconnect automatically on the next poll cycle.
+- **Reconnects about every hour**: The device drops the link roughly hourly and HA reconnects within a minute or two. This is normal.
+- **Device stops responding until power cycled**: Make sure the Legacy View app and HA are never connected at the same time (turn the Bluetooth connection switch off first). Then power cycle the softener (unplug it for 10 seconds).
+- **Reporting a hang**: before you power cycle, download the diagnostics (Settings → Devices & services → Chandler Systems → ⋮ → **Download diagnostics**). The file has the last 100 connection attempts: which proxy was used, how far the handshake got, the packet timeline and why each session ended. It survives restarts. The API key, Bluetooth address and serial numbers are redacted, and it contains no readings. Do not turn on ESPHome or `aioesphomeapi` debug logging for a report: at debug level that library logs the bytes written to the device, and one of those writes is the API key.
 - **Missing sensors**: Some sensors only appear for specific device types. Softener-specific sensors (salt, hardness, brine) won't appear for filter-only devices.
 
 ## Contributing

@@ -33,14 +33,34 @@ MIN_DATA_PACKET_SIZE = PACKET_HEADER_SIZE + PACKET_CRC_SIZE + 2  # +2 for empty 
 # Configuration constants
 CONF_AUTH_KEY = "auth_key"
 
+# Options (persisted on the config entry, changed at runtime)
+# Whether HA keeps polling the device over BLE. Turned off to free the device
+# for the mobile app: the controller hangs when two clients connect at once.
+OPT_POLLING_ENABLED = "polling_enabled"
+# Identification fields cached from the last push, so the entry can set up
+# (with the right device and sensor set) while the device is not answering.
+OPT_DEVICE_DATA = "device_data"
+
 # Startup timeout — seconds to wait for initial data after BLE connection
 DEVICE_STARTUP_TIMEOUT = 30
 
 # Minimum amount of seconds to wait before attempting to connect to the device again
 MIN_POLL_DURATION = 60
 
-# Idle disconnect timeout — seconds with no push data before disconnecting
+# Idle disconnect timeout — seconds with no packet at all (data or MARCO
+# keep-alive) before giving up on a session. The device sends MARCO every
+# ~1.2 s while connected, so silence this long means it stopped responding.
 IDLE_DISCONNECT_TIMEOUT = 10
+
+# The device counts as responding if it sent any packet this recently.
+# Covers the gap between hourly sessions (MIN_POLL_DURATION + advertisement).
+RESPONDING_TIMEOUT = 300
+
+# Weakest advertisement RSSI (dBm) a proxy may have and still be used to
+# connect. A link that drops between the ID packet and the auth response
+# leaves this firmware hung until a power cycle (2026-12-27: a reconnect via a
+# distant proxy did exactly that), so a weak path is never worth trying.
+MIN_CONNECT_RSSI = -85
 
 # Maximum connection duration — absolute cap on how long a poll connection stays open
 MAX_CONNECTION_TIMEOUT = 3600
@@ -195,3 +215,30 @@ AERATION_ONLY_KEYS: frozenset[str] = frozenset(
         KEY_REGEN_IN_AERATION,
     }
 )
+
+# Push data fields cached in OPT_DEVICE_DATA
+DEVICE_DATA_KEYS = (
+    KEY_SERIAL_A,
+    KEY_SERIAL_B,
+    KEY_FIRMWARE_VERSION,
+    KEY_VALVE_TYPE,
+    KEY_VALVE_SERIES,
+)
+
+# Connection status sensor states
+CONNECTION_STATUS_DISABLED = "disabled"
+CONNECTION_STATUS_CONNECTING = "connecting"
+CONNECTION_STATUS_CONNECTED = "connected"
+CONNECTION_STATUS_NOT_SEEN = "not_seen"
+CONNECTION_STATUS_FAILED = "failed"
+CONNECTION_STATUS_AUTH_FAILED = "auth_failed"
+CONNECTION_STATUS_IDLE = "idle"
+CONNECTION_STATUSES = [
+    CONNECTION_STATUS_DISABLED,
+    CONNECTION_STATUS_CONNECTING,
+    CONNECTION_STATUS_CONNECTED,
+    CONNECTION_STATUS_NOT_SEEN,
+    CONNECTION_STATUS_FAILED,
+    CONNECTION_STATUS_AUTH_FAILED,
+    CONNECTION_STATUS_IDLE,
+]
